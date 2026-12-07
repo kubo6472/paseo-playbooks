@@ -1948,7 +1948,7 @@ export class Runtime {
     manager: { id: string; workspaceId: string | null; cwd: string },
     playbookId: string,
     inputs: Record<string, unknown>,
-    options: { playbook?: Playbook; name?: string; hold?: boolean; priority?: number; quotaExempt?: boolean; recoveredLaunchId?: string; verifiedLaunchId?: string } = {},
+    options: { playbook?: Playbook; name?: string; hold?: boolean; priority?: number; quotaExempt?: boolean; recoveredLaunchId?: string; verifiedLaunchId?: string; pauseForKickoffRecovery?: boolean } = {},
   ): Promise<Run> {
     if (!manager.workspaceId) throw new UserError("this agent has no workspace");
     const workspaceId = manager.workspaceId;
@@ -2057,6 +2057,7 @@ export class Runtime {
         const kickoff = managerTakeover(run, options.hold ? [] : engine.readySteps(run), "from the project's verified origin checkout");
         run.managerRecoveryPrompt = options.hold ? `${kickoff}\nLeave the ready steps unstarted until asked to start them.` : kickoff;
       }
+      if (options.pauseForKickoffRecovery && isActive(run)) engine.pauseRun(run, nowIso());
       await this.store.create(run);
     } catch (error) {
       if (worktree) await this.dropWorktree(runId, worktree, workspaceDir, true).catch(() => undefined);
@@ -2070,7 +2071,7 @@ export class Runtime {
         console.error(`[playbooks] could not remove the completed kickoff receipt for ${runId}`);
       });
     }
-    if (worktree?.workspaceSnapshot === null) return run;
+    if (worktree?.workspaceSnapshot === null || options.pauseForKickoffRecovery) return run;
     if (run.definition?.warning) {
       await this.store.mutate(run.id, (current) => engine.noteEvent(current, "definition_fallback", null, current.definition?.warning ?? "", nowIso()));
       await this.announceDefinitionFallback(run.id, "start");
@@ -8168,7 +8169,7 @@ export class Runtime {
         try {
           await this.startPlaybook({ id: managerId, workspaceId, cwd: workspace.workspaceDirectory }, playbook.id, resolved.inputs, typeof readinessSha === "string"
             ? { playbook, verifiedLaunchId: runId, recoveredLaunchId: runId, hold: (reserved?.verifiedLaunch?.autoStart ?? verified?.autoStart) === false }
-            : { playbook, recoveredLaunchId: runId, hold: Boolean(pendingKickoff) });
+            : { playbook, recoveredLaunchId: runId, ...(pendingKickoff && { hold: true, pauseForKickoffRecovery: true }) });
         } catch (error) {
           throw new UserError(`recovery retained manager ${managerId} in workspace ${workspaceId}; inspect it and run ${runId} before retrying: ${errorText(error)}`);
         }

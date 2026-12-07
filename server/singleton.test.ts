@@ -354,7 +354,7 @@ describe("standalone launch recovery", () => {
     listedAgents.push({ agent: { workspaceId: "wt1", id: "retained-manager", status: "idle", labels } });
     if (pathToRun === "explicit recovery") {
       await expect(reloaded.recoverLaunch("ws1", recovery)).resolves.toMatchObject({ runId: durableRunId, managerAgentId: "retained-manager" });
-      expect(store.get(durableRunId!)?.held).toEqual(["review"]);
+      expect(store.get(durableRunId!)).toMatchObject({ held: ["review"], pausedAt: expect.any(String) });
     } else {
       const agentRef = paseo.agents.ref;
       vi.spyOn(paseo.agents, "ref").mockImplementation((id) => {
