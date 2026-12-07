@@ -320,7 +320,7 @@ describe("standalone launch recovery", () => {
     const launch = { workspaceId: "ws1", playbook: input.playbook, inputs: input.inputs, force: false };
     let release!: () => void;
     const wait = new Promise<void>((resolve) => { release = resolve; });
-    const dispatch = vi.fn(async () => ({ id: "manager" }));
+    const dispatch = vi.fn(async () => ({ id: "manager", send: async () => undefined }));
     const setMetadata = vi.fn(async (_patch: Record<string, unknown>) => {});
     const kill = vi.fn(async () => {});
     const ref = paseo.workspaces.ref;
