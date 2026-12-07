@@ -167,7 +167,7 @@ describe("new-workspace launch base", () => {
       attemptedManagers++;
       expect(git(worktree, "rev-parse", "HEAD")).toBe(expected);
       if (base === "main") throw new Error("setup gate refused manager launch");
-      return { id: "manager", send: async () => {} };
+      return { id: "manager", send: async () => undefined };
     });
     const create = vi.spyOn(paseo.workspaces, "create").mockImplementation(async ({ source }) => {
       const { refName, branchName } = source as { refName: string; branchName: string };
