@@ -297,7 +297,8 @@ const KICKOFF_METADATA = "playbooks.manager-kickoff";
 function kickoffMetadata(metadata: Readonly<Record<string, unknown>> | null | undefined) {
   const value = metadata?.[KICKOFF_METADATA];
   if (!value || typeof value !== "object" || !("runId" in value) || !("fingerprint" in value) ||
-      typeof value.runId !== "string" || typeof value.fingerprint !== "string") return null;
+      typeof value.runId !== "string" || !/^run_[a-f0-9]{6}$/.test(value.runId) ||
+      typeof value.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(value.fingerprint)) return null;
   return { runId: value.runId, fingerprint: value.fingerprint };
 }
 
@@ -1975,17 +1976,13 @@ export class Runtime {
     let reservation = this.reservationFor(workspace.id, playbookId, inputs);
     const fingerprint = createHash("sha256").update(this.inFlightKey(workspace.projectId, playbookId, inputs)).digest("hex");
     const kickoff = kickoffMetadata(workspace.metadata);
-    if (kickoff && kickoff.fingerprint !== fingerprint && !this.store.get(kickoff.runId)) {
+    const stored = await this.pendingKickoff(kickoff?.fingerprint ?? fingerprint);
+    const pending = stored?.workspaceId === workspace.id ? stored : null;
+    if (pending && kickoff && (kickoff.fingerprint !== fingerprint || kickoff.runId !== pending.runId)) {
       throw new UserError("The playbook and inputs must match the pending manager kickoff.");
     }
-    const pending = manager.id && (!kickoff || kickoff.fingerprint === fingerprint)
-      ? await this.pendingKickoff(fingerprint) : null;
-    if (kickoff && !this.store.get(kickoff.runId) &&
-        (pending?.runId !== kickoff.runId || pending.workspaceId !== workspace.id)) {
-      throw new UserError("The original manager kickoff receipt is unavailable.");
-    }
-    if (pending?.workspaceId === workspace.id && (kickoff || !reservation) && !options.recoveredLaunchId) {
-      const agent = (await this.api().agents.ref(manager.id).refresh()).agent;
+    if (pending && (kickoff || !reservation) && !options.recoveredLaunchId) {
+      const agent = manager.id ? (await this.api().agents.ref(manager.id).refresh()).agent : null;
       if (agent?.workspaceId !== workspace.id || agent.labels?.[MANAGER_LABEL] !== "true" ||
           agent.labels?.[LAUNCH_RECOVERY_LABEL] !== pending.runId ||
           agent.labels?.[LAUNCH_RECOVERY_INPUTS_LABEL] !== fingerprint ||
@@ -2008,11 +2005,10 @@ export class Runtime {
     this.checkWorkspaceFree(workspace.id, playbook.isolation.mode === "worktree");
     if (playbook.singleton) return this.startPipeline(workspaceDir, workspace.projectId, playbook);
     this.checkConcurrency(playbook, workspace.projectId);
-    const matchingKickoff = pending?.workspaceId === workspace.id ? pending : null;
-    if (matchingKickoff && !reservation) {
+    if (pending && !reservation) {
       const resolved = engine.resolveRunInputs(playbook, inputs);
       if (!resolved.ok) throw new UserError(resolved.errors.join("; "));
-      reservation = { ...matchingKickoff, playbook, inputs: resolved.inputs, projectId: workspace.projectId, created: true };
+      reservation = { ...pending, playbook, inputs: resolved.inputs, projectId: workspace.projectId, created: true };
     }
     const runId = reservation?.runId ?? `run_${shortId()}`;
     const pinned = options.verifiedLaunchId ? reservation?.verifiedLaunch : undefined;
@@ -2069,7 +2065,7 @@ export class Runtime {
       this.creatingWorktrees.delete(runId);
     }
     if (reservation) this.dropReservation(workspace.id, reservation);
-    if (matchingKickoff?.runId === runId) {
+    if (pending?.runId === runId) {
       await rm(this.kickoffFile(fingerprint), { force: true }).catch(() => {
         console.error(`[playbooks] could not remove the completed kickoff receipt for ${runId}`);
       });
@@ -7310,7 +7306,7 @@ export class Runtime {
     const file = this.kickoffFile(fingerprint);
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     try {
-      await writeFile(file, JSON.stringify(receipt), { mode: 0o600, flag: "wx" });
+      await writeFile(file, JSON.stringify(receipt), { mode: 0o600, flag: "wx", flush: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       throw new UserError("A matching launch has an unconfirmed manager kickoff. Inspect the original launch before starting another.");
