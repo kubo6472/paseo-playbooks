@@ -1976,7 +1976,9 @@ export class Runtime {
     let reservation = this.reservationFor(workspace.id, playbookId, inputs);
     const fingerprint = createHash("sha256").update(this.inFlightKey(workspace.projectId, playbookId, inputs)).digest("hex");
     const kickoff = kickoffMetadata(workspace.metadata);
-    const stored = await this.pendingKickoff(kickoff?.fingerprint ?? fingerprint);
+    const stored = kickoff
+      ? await this.pendingKickoff(kickoff.fingerprint, kickoff.runId)
+      : await this.matchingKickoff(fingerprint, workspace.id);
     const pending = stored?.workspaceId === workspace.id ? stored : null;
     if (pending && kickoff && (kickoff.fingerprint !== fingerprint || kickoff.runId !== pending.runId)) {
       throw new UserError("The playbook and inputs must match the pending manager kickoff.");
@@ -2067,7 +2069,7 @@ export class Runtime {
     }
     if (reservation) this.dropReservation(workspace.id, reservation);
     if (pending?.runId === runId) {
-      await rm(this.kickoffFile(fingerprint), { force: true }).catch(() => {
+      await rm(this.kickoffFile(fingerprint, runId), { force: true }).catch(() => {
         console.error(`[playbooks] could not remove the completed kickoff receipt for ${runId}`);
       });
     }
@@ -7221,7 +7223,7 @@ export class Runtime {
       const background = fanout?.background === true || ("background" in workspace && workspace.background === true);
       return this.startInNewWorkspace(workspace.projectId, workspaceDir, playbook, resolved.inputs, input.workspaceName, { ...input.child, background }, input.priority, input.quotaExempt);
     }
-    return this.trackNewStart(workspace.projectId, playbook.id, resolved.inputs, (runId) => this.startInNewWorkspace(workspace.projectId, workspaceDir, playbook, resolved.inputs, input.workspaceName, undefined, input.priority, input.quotaExempt, runId));
+    return this.trackNewStart(workspace.projectId, playbook.id, resolved.inputs, (runId) => this.startInNewWorkspace(workspace.projectId, workspaceDir, playbook, resolved.inputs, input.workspaceName, undefined, input.priority, input.quotaExempt, runId, undefined, input.force));
   }
 
   private async verifiedProjectPlaybooks(projectId: string, root: string) {
@@ -7280,12 +7282,29 @@ export class Runtime {
     await rm(file, { force: true });
   }
 
-  private kickoffFile(fingerprint: string): string {
-    return path.join(this.launchIntentsDir, "manager-kickoff", `${fingerprint}.json`);
+  private kickoffDir(fingerprint: string): string {
+    return path.join(this.launchIntentsDir, "manager-kickoff", fingerprint);
   }
 
-  private async pendingKickoff(fingerprint: string): Promise<PendingKickoff | null> {
-    const file = this.kickoffFile(fingerprint);
+  private kickoffFile(fingerprint: string, runId: string): string {
+    return path.join(this.kickoffDir(fingerprint), `${runId}.json`);
+  }
+
+  private async matchingKickoff(fingerprint: string, workspaceId?: string): Promise<PendingKickoff | null> {
+    const names = await readdir(this.kickoffDir(fingerprint)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return [];
+    });
+    for (const name of names) {
+      if (!/^run_[a-f0-9]{6}\.json$/.test(name)) continue;
+      const pending = await this.pendingKickoff(fingerprint, name.slice(0, -5));
+      if (pending && (workspaceId === undefined || pending.workspaceId === workspaceId)) return pending;
+    }
+    return null;
+  }
+
+  private async pendingKickoff(fingerprint: string, runId: string): Promise<PendingKickoff | null> {
+    const file = this.kickoffFile(fingerprint, runId);
     const saved = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
       return null;
@@ -7293,7 +7312,7 @@ export class Runtime {
     if (saved === null) return null;
     try {
       const result = JSON.parse(saved) as PendingKickoff;
-      if (!result || !/^run_[a-f0-9]{6}$/.test(result.runId) || typeof result.workspaceId !== "string" ||
+      if (!result || result.runId !== runId || typeof result.workspaceId !== "string" ||
           !result.workspaceId || typeof result.branch !== "string" || !result.branch ||
           (result.priority !== undefined && !Number.isFinite(result.priority)) ||
           (result.quotaExempt !== undefined && typeof result.quotaExempt !== "boolean")) throw new Error("invalid receipt");
@@ -7304,7 +7323,7 @@ export class Runtime {
   }
 
   private async reserveKickoff(fingerprint: string, receipt: PendingKickoff): Promise<void> {
-    const file = this.kickoffFile(fingerprint);
+    const file = this.kickoffFile(fingerprint, receipt.runId);
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     try {
       await writeFile(file, JSON.stringify(receipt), { mode: 0o600, flag: "wx", flush: true });
@@ -8115,7 +8134,7 @@ export class Runtime {
       if (kickoff && (kickoff.runId !== runId || kickoff.fingerprint !== fingerprint)) {
         throw new UserError("The playbook and inputs must match the original manager kickoff.");
       }
-      const pendingKickoff = await this.pendingKickoff(fingerprint);
+      const pendingKickoff = await this.pendingKickoff(fingerprint, runId);
       if (kickoff && !pendingKickoff) throw new UserError("The original manager kickoff receipt is unavailable.");
       if (pendingKickoff && (pendingKickoff.runId !== runId || pendingKickoff.workspaceId !== workspaceId || pendingKickoff.branch !== branch)) {
         throw new UserError("The matching kickoff receipt belongs to a different launch.");
@@ -8239,7 +8258,7 @@ export class Runtime {
     }
   }
 
-  private async startInNewWorkspace(projectId: string | null, workspaceDir: string, playbook: Playbook, inputs: Record<string, VarValue>, workspaceName?: string, child?: { runId: string; parent: NonNullable<Run["parent"]>; background?: boolean }, priority?: number, quotaExempt?: boolean, preassignedRunId?: string, verified?: VerifiedLaunch) {
+  private async startInNewWorkspace(projectId: string | null, workspaceDir: string, playbook: Playbook, inputs: Record<string, VarValue>, workspaceName?: string, child?: { runId: string; parent: NonNullable<Run["parent"]>; background?: boolean }, priority?: number, quotaExempt?: boolean, preassignedRunId?: string, verified?: VerifiedLaunch, allowDuplicate = false) {
     let runId = child?.runId ?? preassignedRunId ?? `run_${shortId()}`;
     let branch = worktreeBranch(playbook.id, runId.replace(/^run_/, ""));
     const base = verified?.sha ?? await freshWorktreeBase(workspaceDir);
@@ -8247,8 +8266,8 @@ export class Runtime {
     const key = this.inFlightKey(projectId, playbook.id, inputs);
     const fingerprint = createHash("sha256").update(key).digest("hex");
     const durableKickoff = !verified && !child && playbook.managerMode !== "none";
-    if (durableKickoff) {
-      const pending = await this.pendingKickoff(fingerprint);
+    if (durableKickoff && !allowDuplicate) {
+      const pending = await this.matchingKickoff(fingerprint);
       if (pending) {
         throw new UserError(`Launch ${pending.runId} has a saved manager kickoff in workspace ${pending.workspaceId}. Inspect that launch before starting another.`);
       }
@@ -8343,7 +8362,7 @@ export class Runtime {
       if (duplicate) return duplicate;
     }
     if (projectId) this.checkConcurrency(playbook, projectId);
-    return this.trackNewStart(projectId, playbook.id, resolved.inputs, (runId) => this.startInNewWorkspace(projectId, workspaceDir, playbook, resolved.inputs, workspaceName, undefined, priority, quotaExempt, runId));
+    return this.trackNewStart(projectId, playbook.id, resolved.inputs, (runId) => this.startInNewWorkspace(projectId, workspaceDir, playbook, resolved.inputs, workspaceName, undefined, priority, quotaExempt, runId, undefined, allowDuplicate));
   }
 
   /** Whether the playbook, as the workspace has it, declares `isolation: { mode: worktree }` (false when the workspace or playbook is missing or invalid). */

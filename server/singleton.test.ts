@@ -318,7 +318,7 @@ describe("standalone launch recovery", () => {
   it.each(["explicit recovery", "late kickoff"])("keeps an ambiguous manager kickoff across reload for %s", async (pathToRun) => {
     const { dir, runtime, store, paseo, listedAgents, sent } = await recoveryFixture();
     initializeBranch(dir);
-    const launch = { workspaceId: "ws1", playbook: input.playbook, inputs: input.inputs, force: true };
+    const launch = { workspaceId: "ws1", playbook: input.playbook, inputs: input.inputs, force: false };
     let recoveryMetadata: Record<string, unknown> | undefined;
     let labels: Record<string, string> | undefined;
     const dispatch = vi.fn(async (options?: { labels?: Record<string, string> }) => {
