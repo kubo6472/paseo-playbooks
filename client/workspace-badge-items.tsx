@@ -76,7 +76,16 @@ function RunBadgeItem(props: PluginWorkspaceRowBadgeItemProps & { store: BadgeSt
   const { t } = useTranslation(messages);
   const badges = useWorkspaceBadges(props.store, props.workspaceId);
   const hostItem = useHostItemBefore(props.workspaceId);
-  const dot = useLeadingDot(props.store, props.workspaceId, "playbook-run", badges !== null) && hostItem;
+  const startup = useWorkspace(props.workspaceId, (workspace) => workspace.metadata?.["playbooks.manager-startup"]);
+  const startupLabel = startup === "preparing" ? t("form.managerPreparing")
+    : startup === "starting" ? t("form.managerStarting")
+    : startup === "preflight-failed" ? t("form.managerPreflightFailed")
+    : startup === "manager-failed" ? t("form.managerLaunchFailed") : null;
+  const dot = useLeadingDot(props.store, props.workspaceId, "playbook-run", badges !== null || startupLabel !== null) && hostItem;
+  if (!badges && startupLabel) {
+    return <Badge theme={props.theme} tone={startup === "preparing" || startup === "starting" ? "info" : "warning"}
+      rowTone={null} icon={ICON} label={startupLabel} accessibilityLabel={startupLabel} dot={dot} />;
+  }
   if (!badges) return null;
   const { run, rowTone } = badges;
   // An idle pipeline has no step count to show: the bare icon, its state is the state badge's.
