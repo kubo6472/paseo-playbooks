@@ -1982,7 +1982,7 @@ export class Runtime {
       throw new UserError("The playbook and inputs must match the pending manager kickoff.");
     }
     if (pending && (kickoff || !reservation) && !options.recoveredLaunchId) {
-      const agent = manager.id ? (await this.api().agents.ref(manager.id).refresh()).agent : null;
+      const agent = manager.id ? (await this.api().agents.ref(manager.id).refresh())?.agent : null;
       if (agent?.workspaceId !== workspace.id || agent.labels?.[MANAGER_LABEL] !== "true" ||
           agent.labels?.[LAUNCH_RECOVERY_LABEL] !== pending.runId ||
           agent.labels?.[LAUNCH_RECOVERY_INPUTS_LABEL] !== fingerprint ||
