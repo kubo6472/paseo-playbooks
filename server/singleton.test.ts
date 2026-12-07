@@ -315,14 +315,14 @@ describe("standalone launch recovery", () => {
     return setup({ "recover.yaml": body });
   }
 
-  it("keeps an ambiguous manager kickoff across reload and recovers it held without replay", async () => {
+  it.each(["explicit recovery", "late kickoff"])("keeps an ambiguous manager kickoff across reload for %s", async (pathToRun) => {
     const { dir, runtime, store, paseo, listedAgents, sent } = await recoveryFixture();
     initializeBranch(dir);
     const launch = { workspaceId: "ws1", playbook: input.playbook, inputs: input.inputs, force: true };
     let recoveryMetadata: Record<string, unknown> | undefined;
     let labels: Record<string, string> | undefined;
-    const dispatch = vi.fn(async (_options?: { labels?: Record<string, string> }) => {
-      labels = _options?.labels;
+    const dispatch = vi.fn(async (options?: { labels?: Record<string, string> }) => {
+      labels = options?.labels;
       throw new Error("provider acknowledgement timed out");
     });
     const create = vi.spyOn(paseo.workspaces, "create").mockImplementation(async (request) => {
@@ -352,9 +352,28 @@ describe("standalone launch recovery", () => {
     await expect(reloaded.recoverLaunch("ws1", { ...recovery, inputs: { pr_url: "2" } })).rejects.toThrow(/match the original manager kickoff/);
     await expect(reloaded.recoverLaunch("ws1", recovery)).rejects.toThrow(/cannot create another manager or send the kickoff again/);
     listedAgents.push({ agent: { workspaceId: "wt1", id: "retained-manager", status: "idle", labels } });
-    await expect(reloaded.recoverLaunch("ws1", recovery)).resolves.toMatchObject({ runId: durableRunId, managerAgentId: "retained-manager" });
+    if (pathToRun === "explicit recovery") {
+      await expect(reloaded.recoverLaunch("ws1", recovery)).resolves.toMatchObject({ runId: durableRunId, managerAgentId: "retained-manager" });
+      expect(store.get(durableRunId!)?.held).toEqual(["review"]);
+    } else {
+      const agentRef = paseo.agents.ref;
+      vi.spyOn(paseo.agents, "ref").mockImplementation((id) => {
+        const original = agentRef(id);
+        return id !== "retained-manager" ? original : {
+          ...original,
+          refresh: async () => {
+            const status = await original.refresh();
+            return { agent: { ...status.agent, workspaceId: "wt1", labels } };
+          },
+        };
+      });
+      await expect(reloaded.startPlaybook({ id: "different-manager", cwd: dir, workspaceId: "wt1" }, recovery.playbook, recovery.inputs))
+        .rejects.toThrow(/must match this launch's saved kickoff/);
+      await expect(reloaded.startPlaybook({ id: "retained-manager", cwd: dir, workspaceId: "wt1" }, recovery.playbook, recovery.inputs))
+        .resolves.toMatchObject({ id: durableRunId, managerAgentId: "retained-manager" });
+    }
     await expect(reloaded.recoverLaunch("ws1", recovery)).resolves.toMatchObject({ runId: durableRunId, reused: true });
-    expect(store.get(durableRunId!)).toMatchObject({ workspaceId: "wt1", managerAgentId: "retained-manager", held: ["review"] });
+    expect(store.get(durableRunId!)).toMatchObject({ workspaceId: "wt1", managerAgentId: "retained-manager" });
     expect(store.list()).toHaveLength(1);
     expect(create).toHaveBeenCalledTimes(1);
     expect(dispatch).toHaveBeenCalledTimes(1);
