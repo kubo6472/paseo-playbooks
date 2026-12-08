@@ -263,7 +263,7 @@ function fakePaseo(roots: Record<string, string>) {
       ref: (id: string) => workspace(id),
       create: async (options: Record<string, any>) => {
         created.workspaces.push(options);
-        return workspace(`side-${Object.entries(roots).find(([, root]) => root === options.source.path)![0]}`);
+        return workspace(`side-${Object.entries(roots).find(([, root]) => root === (options.source.path ?? options.source.cwd))![0]}`);
       },
     },
   };
