@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RunSummary } from "../shared/types";
 import { attentionOf, indexBadges, runBadge, stateBadge, RECENT_MS, STATE_ROW_TONES } from "../shared/workspace-badges";
+import { playbookWorkspaceSections } from "./playbook-sidebar-state";
 import { createBadgeStore } from "./workspace-badges-store";
 import { createLeadRegistry, leadingBadge, type BadgeItemId } from "./badge-lead";
 import type { BadgeIndex, OverviewSnapshot, OverviewStore } from "./overview-store";
@@ -24,6 +25,28 @@ function summary(extra: Partial<RunSummary> & { stepStatuses?: string[] } = {}):
   } as unknown as RunSummary;
 }
 const gate = { status: "pending", stepId: "s1" };
+
+describe("playbook workspace sections", () => {
+  it("uses a pending approval from any active run ahead of newer active and finished runs", () => {
+    const running = summary({ updatedAt: new Date(NOW).toISOString() });
+    const needsReview = summary({ gates: [gate] as never });
+    const finished = summary({ status: "completed", updatedAt: new Date(NOW + 1_000).toISOString() });
+    expect(playbookWorkspaceSections([running, needsReview, finished]).get("w1")).toBe("needs_input");
+    expect(playbookWorkspaceSections([running, finished]).get("w1")).toBe("running");
+  });
+
+  it("keeps the most recent finished result regardless of age and leaves other workspaces unassigned", () => {
+    const failed = summary({ status: "failed" });
+    const done = summary({ status: "completed", updatedAt: new Date(NOW - 86_400_000).toISOString() });
+    expect([...playbookWorkspaceSections([failed, done])]).toEqual([["w1", "failed"]]);
+    expect(playbookWorkspaceSections([]).has("w1")).toBe(false);
+  });
+
+  it("puts a deferred approval in waiting", () => {
+    const deferredGate = { ...gate, deferral: { returnedAt: null } };
+    expect(playbookWorkspaceSections([summary({ gates: [deferredGate] as never })]).get("w1")).toBe("attention");
+  });
+});
 
 describe("role deciding a gate", () => {
   const roleGate = { status: "pending", stepId: "s1", escalated: null, decider: { by: "role", role: "advisor" } };

@@ -3,6 +3,7 @@ import { messages } from "./client/i18n";
 import { contributeHeaderButtons } from "./client/header";
 import { PlaybooksScreen, PlaybooksSidebarItem, SCREEN_ID } from "./client/overview";
 import { createOverviewStore } from "./client/overview-store";
+import { PlaybookSidebar } from "./client/playbook-sidebar";
 import { PlaybooksPanel } from "./client/panel";
 import { contributeWorkspaceBadges } from "./client/workspace-badge-items";
 
@@ -33,11 +34,17 @@ export default function contribute(client: PluginClientContext) {
     title: messages.message("title"),
     Component: (props) => <PlaybooksSidebarItem {...props} store={store} />,
   });
+  const sidebarView = client.addSidebarView?.({
+    id: "playbooks-workspaces",
+    title: messages.message("title"),
+    Component: (props) => <PlaybookSidebar {...props} store={store} />,
+  });
   const headers = contributeHeaderButtons(client);
   const badges = contributeWorkspaceBadges(client, store);
   return () => {
     headers();
     badges();
+    sidebarView?.();
     sidebar();
     screen();
     store.dispose();

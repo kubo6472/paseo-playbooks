@@ -105,6 +105,11 @@ cp -R examples/.paseo/plugins/playbooks .paseo/plugins/
 3. Open the Playbooks panel and press **Start**.
 4. Watch the graph, answer gates, and inspect run history.
 
+On Paseo 0.18 or later, select **Settings → Sidebar → Sidebar view → Playbooks** to
+group workspace rows by playbook status. A pending human approval takes precedence
+over other active runs. The latest finished run supplies the status until archived.
+Workspaces without a run supplied by the view's Playbooks host use Paseo's workspace status.
+
 The [playbook-writing skill](skills/paseo-playbooks/SKILL.md) teaches agents the format and
 validation rules.
 
