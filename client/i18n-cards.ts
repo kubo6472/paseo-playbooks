@@ -15,6 +15,8 @@ export const cardsEn = {
     loading: "Loading conversation statuses…",
     listFailed: "Could not load conversation statuses.",
     empty: "No projects on this host.",
+    execution: "Execution for {{project}}",
+    back: "Back to projects",
     openFailed: "Could not open Project Playbooks Manager. {{error}}",
     projectStatus: "{{project}}, {{status}}",
     waiting: "Waiting for input",
